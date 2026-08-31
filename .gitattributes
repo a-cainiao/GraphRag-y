@@ -1,0 +1,7 @@
+# 统一换行符：文本文件入库用 LF，检出按平台
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.db binary
