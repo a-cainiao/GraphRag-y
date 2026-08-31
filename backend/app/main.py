@@ -118,11 +118,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    from app.api import chat, documents, feedback, graph, health, jobs, stats
+    from app.api import admin, chat, documents, feedback, graph, health, jobs, stats
 
     for r in (
         health.router, chat.router, documents.router, jobs.router,
-        graph.router, feedback.router, stats.router,
+        graph.router, feedback.router, stats.router, admin.router,
     ):
         app.include_router(r, prefix="/api")
 
