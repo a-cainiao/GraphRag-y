@@ -59,6 +59,7 @@ class Document(Base):
     title: Mapped[str] = mapped_column(String(255))
     source_type: Mapped[str] = mapped_column(String(16), default="upload")
     content_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    content: Mapped[str] = mapped_column(Text, default="")
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

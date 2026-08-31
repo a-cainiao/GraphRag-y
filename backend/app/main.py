@@ -77,6 +77,11 @@ async def lifespan(app: FastAPI):
     vector_store = VectorStore(dim=settings.llm_embedding_dim, embedding_model=settings.llm_embedding_model)
     vector_store.load(sessionmaker_)
     app.state.vector_store = vector_store
+
+    # 服务层通过 runtime 读取（不依赖 request 传递）
+    from app.storage import runtime
+
+    runtime.set_stores(graph_store, vector_store)
     logger.info(
         "内存态就绪：图 %d 节点 / %d 边，向量 %d 条",
         graph_store.node_count, graph_store.edge_count, vector_store.count,
@@ -113,9 +118,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    from app.api import chat, documents, feedback, graph, health, stats
+    from app.api import chat, documents, feedback, graph, health, jobs, stats
 
-    for r in (health.router, chat.router, documents.router, graph.router, feedback.router, stats.router):
+    for r in (
+        health.router, chat.router, documents.router, jobs.router,
+        graph.router, feedback.router, stats.router,
+    ):
         app.include_router(r, prefix="/api")
 
     return app

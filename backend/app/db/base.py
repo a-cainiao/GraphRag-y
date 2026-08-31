@@ -48,7 +48,8 @@ def init_db_engine(url: str | None = None) -> Engine:
             cursor.close()
 
     _engine = engine
-    _SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    # autoflush 保持默认 True：归并事务内“先查后插”需要看见本事务的未提交对象
+    _SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
     return engine
 
 

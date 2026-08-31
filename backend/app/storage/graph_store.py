@@ -33,6 +33,11 @@ class GraphStore:
     def edge_count(self) -> int:
         return self._graph.number_of_edges()
 
+    @property
+    def alias_map(self) -> dict[str, int]:
+        """规范化名/别名 → entity_id（供归并器复制使用）。"""
+        return self._alias_map
+
     # ---------- 加载 ----------
     def load(self, session_factory) -> None:
         """从 SQLite 全量重建内存图。session_factory 为 sessionmaker 实例。"""
