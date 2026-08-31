@@ -153,12 +153,16 @@ def parse_markdown(
             chunks.append(RawChunk(chunk_type=kind, heading_path=path, content=piece))
 
     # 首个标题前的内容 → intro（挂 doc_title）；文档首行即标题时跳过，避免重复成块
+    # （仅当首行之后还有内容时才跳过，防止单行文档被吞掉）
     first_h = boundaries[0][0] if boundaries else len(lines)
     intro_lines = lines[:first_h]
     if doc_title:
         for i, line in enumerate(intro_lines):
             if line.strip():
-                if line.strip() == doc_title:
+                rest_has_content = any(l.strip() for l in intro_lines[i + 1 :])
+                # 标题行：其后有内容、或文档存在正式标题（boundaries）时可跳过；
+                # 单行纯文本文档则保留为唯一 intro 块
+                if line.strip() == doc_title and (rest_has_content or boundaries):
                     intro_lines = intro_lines[i + 1 :]
                 break
     emit_intro_or_section(intro_lines, doc_title, kind="intro")

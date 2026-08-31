@@ -371,7 +371,7 @@ def delete_document(db: Session, document_id: int) -> dict:
     removed = merger.refresh_mentions_and_cleanup(db)
     db.commit()
 
-    graph_store.rebuild(sm())
+    graph_store.rebuild(sm)
     if chunk_ids:
         vector_store.remove(chunk_ids)
     return {"deleted": document_id, "chunk_ids": len(chunk_ids), "orphans_removed": removed}

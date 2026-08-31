@@ -84,6 +84,8 @@ def validate_extraction(raw: dict) -> ExtractionResult:
             continue
         if normalize_name(src) not in names or normalize_name(tgt) not in names:
             continue  # 悬空关系
+        if normalize_name(src) == normalize_name(tgt):
+            continue  # 自环关系
         key = (normalize_name(src), rel, normalize_name(tgt))
         if key in seen_rel:
             continue

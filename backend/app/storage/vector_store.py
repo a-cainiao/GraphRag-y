@@ -80,11 +80,19 @@ class VectorStore:
         if q.size != self._dim:
             raise ValueError(f"查询向量维度不符：期望 {self._dim}，实际 {q.size}")
         sims = self._matrix @ q  # 已归一，点积即余弦
-        order = np.argsort(-sims)[: max(top_k, 0)]
+        # 权重参与排序：score = cosine × weight，按 score 降序取 top_k
+        if weights:
+            w_vec = np.asarray(
+                [float(weights.get(cid, 1.0)) for cid in self._ids], dtype=np.float32
+            )
+        else:
+            w_vec = None
+        scores = sims * w_vec if w_vec is not None else sims
+        order = np.argsort(-scores)[: max(top_k, 0)]
         out: list[dict] = []
         for row in order:
             cid = self._ids[row]
             cosine = float(sims[row])
-            weight = float((weights or {}).get(cid, 1.0))
+            weight = float(w_vec[row]) if w_vec is not None else 1.0
             out.append({"chunk_id": cid, "cosine": cosine, "score": cosine * weight})
         return out
