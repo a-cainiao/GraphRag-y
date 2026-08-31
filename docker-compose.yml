@@ -1,0 +1,37 @@
+# 一键部署：docker compose up --build -d
+# 前端 http://localhost:8080，后端 http://localhost:8000（API 文档 /api/docs）
+# 配置全部来自仓库根 .env（与本机直接运行共用）
+services:
+  backend:
+    build: ./backend
+    container_name: graphrag-backend
+    env_file:
+      - .env
+    environment:
+      # 容器内固定路径（覆盖 .env 中的相对路径）
+      DATABASE_URL: sqlite:////app/data/graphrag.db
+      DATA_DIR: /app/data
+      SEED_DOCS_DIR: /app/docs
+    volumes:
+      - graphrag_data:/app/data
+      - ./docs:/app/docs:ro
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build: ./frontend
+    container_name: graphrag-frontend
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  graphrag_data:
