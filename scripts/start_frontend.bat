@@ -1,9 +1,8 @@
 @echo off
-chcp 65001 >nul
-rem Windows 本机启动前端开发服务器（自动代理 /api 到 127.0.0.1:8000）
+rem Keep this file ASCII-only with CRLF line endings - cmd.exe misparses UTF-8/LF-only bat files
 cd /d "%~dp0..\frontend"
 if not exist "node_modules" (
-  echo [i] 首次运行，安装依赖...
+  echo [i] First run: installing dependencies...
   call npm install
 )
 call npm run dev

@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # ---------- 摄取 ----------
     chunk_max_chars: int = 800
     chunk_overlap_chars: int = 100
-    ingest_embed_batch: int = 32
+    ingest_embed_batch: int = 10  # DashScope embedding 单请求上限 10 条
     auto_seed: bool = True
     seed_docs_dir: str = "./docs"
     extract_entity_fuzzy_merge: bool = True

@@ -1,5 +1,6 @@
 /** 对话状态：会话列表、消息、SSE 发送、反馈 */
 import { defineStore } from 'pinia'
+import { reactive } from 'vue'
 import { deleteConversation, listConversations, streamChat, submitFeedback } from '../api/chat'
 import { getConversation } from '../api/chat'
 import type { ChatMessage, Conversation } from '../types'
@@ -55,13 +56,15 @@ export const useChatStore = defineStore('chat', {
       if (!text.trim() || this.sending) return
       this.sending = true
       this.messages.push({ id: null, role: 'user', content: text })
-      const assistant: ChatMessage = {
+      // 必须是 reactive 代理：SSE 回调持有此引用持续改写 content，
+      // 若是原始对象则绕过 proxy 拦截，流式期间界面不会重渲染
+      const assistant: ChatMessage = reactive({
         id: null,
         role: 'assistant',
         content: '',
         streaming: true,
         feedbackRating: null,
-      }
+      })
       this.messages.push(assistant)
       this.abortController = new AbortController()
 

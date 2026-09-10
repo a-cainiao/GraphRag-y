@@ -1,10 +1,13 @@
 @echo off
+rem Keep this file ASCII-only with CRLF line endings - cmd.exe misparses UTF-8/LF-only bat files
 chcp 65001 >nul
-rem Windows 本机启动后端（先确保已复制 .env.example 为 .env）
 set PYTHONUTF8=1
 cd /d "%~dp0..\backend"
 if not exist "..\.venv\Scripts\python.exe" (
-  echo [!] 未找到虚拟环境 .venv，请先执行：python -m venv .venv ^&^& .venv\Scripts\pip install -r backend\requirements.txt
+  echo [!] .venv not found. Create it first from the repo root:
+  echo     python -m venv .venv
+  echo     .venv\Scripts\pip install -r backend\requirements.txt
+  echo [i] Also copy .env.example to .env at the repo root and fill in LLM settings.
   pause
   exit /b 1
 )
