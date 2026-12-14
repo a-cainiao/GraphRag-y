@@ -1,6 +1,6 @@
 """健康检查。"""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import text
 
 from app import __version__
@@ -9,7 +9,7 @@ router = APIRouter(tags=["health"])
 
 
 @router.get("/health")
-async def health(request: Request) -> dict:
+async def health(request: Request, response: Response) -> dict:
     payload: dict = {
         "status": "ok",
         "version": __version__,
@@ -32,9 +32,9 @@ async def health(request: Request) -> dict:
             payload["db"] = counts
         finally:
             db.close()
-    except Exception as exc:  # pragma: no cover - 仅在异常时暴露
+    except Exception:  # pragma: no cover
         payload["status"] = "degraded"
-        payload["db_error"] = str(exc)
+        response.status_code = 503
 
     # 图/向量内存态（P3 起存在）
     graph_store = getattr(request.app.state, "graph_store", None)

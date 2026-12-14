@@ -25,17 +25,27 @@ def compute_weight(pos_count: int, neg_count: int) -> float:
     return round(min(max(w, s.chunk_weight_min), s.chunk_weight_max), 4)
 
 
-def _hit_chunk_ids(message: Message) -> list[int]:
+def _hit_chunk_ids(db: Session, message: Message) -> list[int]:
     ctx = message.retrieval_context or {}
-    return [c["chunk_id"] for c in (ctx.get("chunks") or []) if isinstance(c, dict) and "chunk_id" in c]
+    if message.low_confidence:
+        return []
+    hits = {c["chunk_id"]: c for c in ctx.get("chunks", []) if "content" in c}
+    live = {cid for cid, did, text in db.query(Chunk.id, Chunk.document_id, Chunk.content)
+            .filter(Chunk.id.in_(hits)) if (hits[cid].get("document_id"), hits[cid]["content"]) == (did, text)}
+    return [cid for cid in hits if cid in live]
+
+
+def remove_conversation_feedback(db: Session, conversation_id: int) -> None:
+    for fb in db.query(Feedback).filter(Feedback.conversation_id == conversation_id, Feedback.status != "dismissed"):
+        _apply_counts(db, fb.chunk_ids or [], fb.rating, sign=-1)
 
 
 def _apply_counts(db: Session, chunk_ids: list[int], rating: int, sign: int = 1) -> None:
     for chunk in db.query(Chunk).filter(Chunk.id.in_(chunk_ids)).all():
         if rating > 0:
-            chunk.pos_count += sign * 1
+            chunk.pos_count = max(0, chunk.pos_count + sign)
         else:
-            chunk.neg_count += sign * 1
+            chunk.neg_count = max(0, chunk.neg_count + sign)
         chunk.weight = compute_weight(chunk.pos_count, chunk.neg_count)
         db.add(chunk)
 
@@ -57,12 +67,15 @@ def submit_feedback(
     if message.role != "assistant":
         raise FeedbackError("只能对客服回答进行反馈")
 
-    chunk_ids = _hit_chunk_ids(message)
+    if message.status != "complete":
+        raise FeedbackError("回答还未完成")
+    chunk_ids = _hit_chunk_ids(db, message)
     before = {c.id: c.weight for c in db.query(Chunk).filter(Chunk.id.in_(chunk_ids)).all()} if chunk_ids else {}
 
     old = db.query(Feedback).filter_by(message_id=message_id).one_or_none()
     if old is not None:
-        _apply_counts(db, old.chunk_ids or [], old.rating, sign=-1)
+        if old.status != "dismissed":
+            _apply_counts(db, old.chunk_ids or [], old.rating, sign=-1)
         db.delete(old)
         db.flush()
 

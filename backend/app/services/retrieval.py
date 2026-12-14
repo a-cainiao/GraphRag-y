@@ -6,7 +6,9 @@
 - 低置信：top_cosine < 阈值 且 图扩展零命中 → 致歉话术 + 落库供缺口分析
 """
 
+import asyncio
 from dataclasses import dataclass, field
+from time import perf_counter
 
 import numpy as np
 from sqlalchemy import select
@@ -15,7 +17,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.text import normalize_name
-from app.db.models import Chunk, Document, Entity, EntityChunk, Relation
+from app.db.models import Chunk, Document, Entity, EntityChunk
+from app.services import lexical
 from app.llm import prompts
 from app.llm.client import BaseLLMClient, get_llm
 from app.storage import runtime
@@ -34,6 +37,8 @@ class RetrievedChunk:
     rrf: float = 0.0
     via_graph: bool = False
     no: int = 0  # 引用编号（组装时分配）
+    bm25: float = 0.0
+    score: float = 0.0
 
 
 @dataclass
@@ -47,6 +52,7 @@ class RetrievalResult:
     top_cosine: float = 0.0
     low_confidence: bool = False
     context_chars: int = 0
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
     def references(self) -> list[dict]:
         return [
@@ -60,6 +66,8 @@ class RetrievalResult:
                 "rrf": round(c.rrf, 4),
                 "cosine": round(c.cosine, 4) if c.cosine is not None else None,
                 "via_graph": c.via_graph,
+                "score": round(c.score, 5),
+                "bm25": round(c.bm25, 4),
             }
             for c in self.chunks
         ]
@@ -69,15 +77,8 @@ class RetrievalResult:
         return {
             "rewritten_query": self.rewritten_query,
             "query_entities": self.query_entities,
-            "chunks": [
-                {
-                    "chunk_id": c.chunk_id,
-                    "rrf": round(c.rrf, 4),
-                    "cosine": round(c.cosine, 4) if c.cosine is not None else None,
-                    "via_graph": c.via_graph,
-                }
-                for c in self.chunks
-            ],
+            "chunks": self.references(),
+            "timings_ms": self.timings_ms,
             "entities": self.graph_entities,
             "relations": self.graph_relations,
             "top_cosine": round(self.top_cosine, 4),
@@ -136,17 +137,19 @@ def match_graph_entities(candidates: list[str], top_n: int) -> list[dict]:
         if not norm:
             continue
         # 1) 精确命中（规范名或别名）
-        eid = graph_store.resolve(cand)
-        if eid is None and len(norm) >= 2:
+        ids = graph_store.resolve_all(cand)
+        if not ids and len(norm) >= 2:
             # 2) 子串包含（中文友好）
             for nid, attrs in graph_store.graph.nodes(data=True):
                 names = [normalize_name(attrs.get("name", ""))] + [
                     normalize_name(a) for a in attrs.get("aliases", [])
                 ]
                 if any(norm in n for n in names if n):
-                    eid = nid
+                    ids = [nid]
                     break
-        if eid is not None and eid not in seen:
+        for eid in ids:
+            if eid in seen or len(matched) >= top_n:
+                continue
             seen.add(eid)
             info = graph_store.node_info(eid) or {}
             matched.append({"id": eid, "name": info.get("name", cand), "entity_type": info.get("entity_type")})
@@ -170,9 +173,12 @@ def graph_recall(db: Session, seed_ids: list[int]) -> tuple[list[dict], list[dic
     graph_store = runtime.get_graph()
 
     neighbor_ids: set[int] = set(seed_ids)
-    for eid in seed_ids:
-        for row in graph_store.neighbors(eid, settings.graph_neighbor_limit):
-            neighbor_ids.add(row["other_id"])
+    frontier = list(seed_ids)
+    for _ in range(settings.graph_hops):
+        reached = {row["other_id"] for eid in frontier
+                   for row in graph_store.neighbors(eid, settings.graph_neighbor_limit)}
+        frontier = sorted(reached - neighbor_ids)[:100]
+        neighbor_ids.update(frontier)
 
     # 关联 chunk 得分 = Σ(entity.weight × mention_count)
     chunk_score: dict[int, float] = {}
@@ -192,7 +198,7 @@ def graph_recall(db: Session, seed_ids: list[int]) -> tuple[list[dict], list[dic
 
     # 实体卡（seed 优先，补邻居，≤8）
     cards: list[dict] = []
-    card_ids = list(seed_ids) + [nid for nid in neighbor_ids if nid not in seed_ids]
+    card_ids = list(seed_ids) + sorted(neighbor_ids.difference(seed_ids))
     for nid in card_ids[:8]:
         info = graph_store.node_info(nid)
         if info:
@@ -237,71 +243,94 @@ def rrf_fuse(list_a: list[int], list_b: list[int], k: int) -> list[tuple[int, fl
 # ============================================================
 # 主入口
 # ============================================================
+def _relevance(chunk: RetrievedChunk, query_terms: set[str], max_bm25: float, weight: float,
+               entities: list[dict]) -> float:
+    """Local second pass. Combine normalized evidence with title and question coverage."""
+    head = chunk.heading_path.rsplit(">", 1)[-1]
+    n = max(1, len(query_terms))
+    title_terms = lexical.terms(head)
+    heading = len(title_terms & query_terms) / max(n, len(title_terms))
+    coverage = len(lexical.terms(chunk.content) & query_terms) / n
+    entity_match = sum(e["name"] in chunk.content for e in entities) / max(1, len(entities))
+    # A Q&A pair mentioning the term only in the answer is weaker than an on-topic question.
+    question = chunk.content.splitlines()[0] if chunk.content.startswith(("Q：", "Q:")) else None
+    on_topic = not question or bool(query_terms.intersection(lexical.terms(question)))
+    score = (.22 * max(0, chunk.cosine or 0) + .22 * chunk.bm25 / max(1, max_bm25)
+             + .52 * heading + .32 * coverage + .12 * entity_match + chunk.rrf)
+    if not on_topic:
+        score *= .72
+    return score * weight
+
+
 async def retrieve(db: Session, query: str, history: list[dict]) -> RetrievalResult:
     settings = get_settings()
     llm = get_llm()
-
     result = RetrievalResult(rewritten_query=query, original_query=query)
-
-    # 1) 改写
+    start = perf_counter()
     result.rewritten_query = await rewrite_query(llm, query, history)
-
-    # 2) 向量召回
-    query_vec = (await llm.embed([result.rewritten_query]))[0]
-    vec_hits = vector_recall(db, query_vec)
-    result.top_cosine = vec_hits[0]["cosine"] if vec_hits else 0.0
-    vec_map = {h["chunk_id"]: h for h in vec_hits[:8]}
-    list_a = list(vec_map.keys())
-
-    # 3) 查询实体 → 图扩展
-    candidates = await extract_query_entities(llm, result.rewritten_query)
+    rewritten = result.rewritten_query
+    rewritten_at = perf_counter()
+    result.timings_ms["rewrite"] = round(1000 * (rewritten_at - start), 2)
+    vectors, candidates = await asyncio.gather(
+        llm.embed([rewritten]), extract_query_entities(llm, rewritten), return_exceptions=True)
+    modeled_at = perf_counter()
+    result.timings_ms["embedding_and_entities"] = round(1000 * (modeled_at - rewritten_at), 2)
+    if isinstance(candidates, BaseException):
+        raise candidates
+    if isinstance(vectors, BaseException):
+        if not isinstance(vectors, Exception):
+            raise vectors
+        logger.warning("向量查询不可用，使用关键词和图谱")
+        vec_hits = []
+    else:
+        vec_hits = vector_recall(db, vectors[0])
+    vec_map = {hit["chunk_id"]: hit for hit in vec_hits}
+    result.top_cosine = max((hit["cosine"] for hit in vec_hits), default=0.0)
     result.query_entities = match_graph_entities(candidates, settings.graph_entity_top_n)
-    graph_hits, cards, triples = graph_recall(db, [e["id"] for e in result.query_entities])
-    result.graph_entities = cards
-    result.graph_relations = triples
-    graph_map = {h["chunk_id"]: h for h in graph_hits}
-    list_b = list(graph_map.keys())
+    graph_hits, result.graph_entities, result.graph_relations = graph_recall(
+        db, [e["id"] for e in result.query_entities])
+    graph_ids = [hit["chunk_id"] for hit in graph_hits]
+    bm25 = lexical.search(db, rewritten, settings.retrieval_vector_top_k) if settings.enable_bm25 else {}
+    fused = dict(rrf_fuse(list(vec_map), graph_ids, settings.rrf_k))
+    for rank, cid in enumerate(bm25, 1):
+        fused[cid] = fused.get(cid, 0) + 1 / (settings.rrf_k + rank)
 
-    # 4) RRF 融合 + 预算截断 + 组装 RetrievedChunk（带编号）
-    fused = rrf_fuse(list_a, list_b, settings.rrf_k)
-    total_chars = 0
-    no = 0
-    for cid, score in fused:
-        row = (
-            db.query(Chunk, Document)
-            .join(Document, Chunk.document_id == Document.id)
-            .filter(Chunk.id == cid)
-            .one_or_none()
-        )
-        if row is None:
-            continue
-        chunk, document = row
+    rows = db.execute(
+        select(Chunk.id, Chunk.content, Chunk.heading_path, Chunk.document_id, Document.title, Chunk.weight)
+        .join(Document, Chunk.document_id == Document.id).where(Chunk.id.in_(fused))
+    )
+    query_terms = lexical.terms(rewritten)
+    highest = max(bm25.values(), default=0)
+    ranked = []
+    for cid, content, path, did, title, weight in rows:
+        item = RetrievedChunk(chunk_id=cid, document_id=did, document_title=title,
+                              heading_path=path or "", content=content, rrf=fused[cid],
+                              cosine=vec_map.get(cid, {}).get("cosine"),
+                              via_graph=cid in graph_ids, bm25=bm25.get(cid, 0))
+        item.score = (_relevance(item, query_terms, highest, weight, result.query_entities)
+                      if settings.enable_rerank else item.rrf)
+        ranked.append(item)
+
+    for item in sorted(ranked, key=lambda c: (-c.score, -c.rrf, c.chunk_id)):
         if len(result.chunks) >= settings.context_max_chunks:
             break
-        if total_chars + chunk.char_count > settings.context_max_chars and result.chunks:
-            break
-        no += 1
-        total_chars += chunk.char_count
-        vh = vec_map.get(cid)
-        result.chunks.append(
-            RetrievedChunk(
-                chunk_id=cid,
-                content=chunk.content,
-                heading_path=chunk.heading_path,
-                document_id=document.id,
-                document_title=document.title,
-                cosine=vh["cosine"] if vh else None,
-                rrf=score,
-                via_graph=cid in graph_map and cid not in vec_map,
-                no=no,
-            )
-        )
-    result.context_chars = total_chars
+        if result.chunks and result.context_chars + len(item.content) > settings.context_max_chars:
+            continue
+        item.no = len(result.chunks) + 1
+        result.context_chars += len(item.content)
+        result.chunks.append(item)
 
-    # 6) 低置信判定：无图召回 + 向量分低
-    result.low_confidence = (
-        not list_b and (result.top_cosine < settings.low_confidence_threshold or not result.chunks)
+    # A generic graph edge alone is insufficient for a long, unrelated question.
+    supported = any(
+        len(query_terms & lexical.terms(c.content + " " + c.heading_path)) >= max(1, len(query_terms) * .40)
+        for c in result.chunks if c.bm25 or c.via_graph
     )
+    result.low_confidence = not result.chunks or (
+        result.top_cosine < settings.low_confidence_threshold and not supported
+    )
+    if isinstance(vectors, Exception) and result.low_confidence:
+        raise vectors
+    result.timings_ms["search"] = round(1000 * (perf_counter() - modeled_at), 2)
     return result
 
 

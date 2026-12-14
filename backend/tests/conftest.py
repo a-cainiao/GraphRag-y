@@ -25,6 +25,9 @@ def _reset_caches() -> None:
 
 @pytest.fixture()
 def app_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_DEBUG", "true")
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'data' / 'test.db').as_posix()}")
     monkeypatch.setenv("LLM_MOCK", "true")

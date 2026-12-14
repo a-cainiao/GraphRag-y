@@ -7,6 +7,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/core/config.py -> 仓库根
@@ -23,11 +24,14 @@ class Settings(BaseSettings):
 
     # ---------- 应用 ----------
     app_host: str = "0.0.0.0"
-    app_port: int = 8000
+    app_port: int = Field(default=8000, ge=1, le=65535)
     app_debug: bool = True
     data_dir: str = "./data"
     admin_password: str = ""
-    cors_origins: str = "*"
+    cors_origins: str = ""
+    cookie_secure: bool = False
+    admin_session_hours: int = Field(default=8, ge=1, le=168)
+    upload_max_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
 
     # ---------- 数据库 ----------
     database_url: str = "sqlite:///./data/graphrag.db"
@@ -38,13 +42,13 @@ class Settings(BaseSettings):
     llm_chat_model: str = "gpt-4o-mini"
     llm_extract_model: str = "gpt-4o-mini"
     llm_embedding_model: str = "text-embedding-3-small"
-    llm_embedding_dim: int = 1536
+    llm_embedding_dim: int = Field(default=1536, gt=0)
     llm_mock: bool = True
     llm_temperature: float = 0.2
     llm_extract_temperature: float = 0.0
-    llm_timeout: int = 60
+    llm_timeout: int = Field(default=60, gt=0)
     llm_max_retries: int = 3
-    llm_concurrency: int = 4
+    llm_concurrency: int = Field(default=4, ge=1, le=64)
 
     # ---------- 摄取 ----------
     chunk_max_chars: int = 800
@@ -56,20 +60,30 @@ class Settings(BaseSettings):
 
     # ---------- 检索 ----------
     enable_query_rewrite: bool = True
-    retrieval_vector_top_k: int = 10
+    enable_bm25: bool = True
+    enable_rerank: bool = True
+    retrieval_vector_top_k: int = Field(default=10, ge=1, le=100)
     graph_entity_top_n: int = 5
-    graph_hops: int = 1
+    graph_hops: int = Field(default=1, ge=1, le=2)
     graph_neighbor_limit: int = 15
-    rrf_k: int = 60
-    context_max_chunks: int = 6
+    rrf_k: int = Field(default=60, ge=1)
+    context_max_chunks: int = Field(default=6, ge=1, le=20)
     context_max_chars: int = 3500
-    low_confidence_threshold: float = 0.30
+    low_confidence_threshold: float = Field(default=0.30, ge=0, le=1)
 
     # ---------- 反馈 ----------
     feedback_neg_factor: float = 0.85
     feedback_pos_factor: float = 1.05
     chunk_weight_min: float = 0.2
     chunk_weight_max: float = 1.5
+
+    @model_validator(mode="after")
+    def validate_app(self):
+        if not self.app_debug and not self.admin_password.strip():
+            raise ValueError("生产模式必须配置 ADMIN_PASSWORD")
+        if not 0 <= self.chunk_overlap_chars < self.chunk_max_chars:
+            raise ValueError("分块重叠长度必须非负且小于分块长度")
+        return self
 
     # ---------- 路径辅助（相对路径一律锚定仓库根，不受 CWD 影响） ----------
     @property
@@ -103,7 +117,7 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         raw = self.cors_origins.strip()
         if not raw or raw == "*":
-            return ["*"]
+            return []
         return [o.strip() for o in raw.split(",") if o.strip()]
 
 

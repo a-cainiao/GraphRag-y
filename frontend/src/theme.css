@@ -1,0 +1,66 @@
+:root {
+  --ame-bg: #f5f8f8;
+  --ame-surface: #fff;
+  --ame-text: #172f38;
+  --ame-muted: #5a7078;
+  --ame-border: #dfe8e9;
+  --ame-brand: #006f64;
+  --ame-tint: #e3f4ef;
+  --ame-solid: #006e64;
+}
+html.dark {
+  --ame-bg: #11191d;
+  --ame-surface: #192327;
+  --ame-text: #e8f1f1;
+  --ame-muted: #a0b7bc;
+  --ame-border: #314247;
+  --ame-brand: #77dfcc;
+  --ame-tint: #183c39;
+  --ame-solid: #107467;
+}
+html:root {
+  --el-font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --el-color-primary: var(--ame-brand);
+  --el-color-primary-light-3: color-mix(in srgb,var(--ame-brand),var(--ame-surface) 24%);
+  --el-color-primary-light-5: color-mix(in srgb,var(--ame-brand),var(--ame-surface) 50%);
+  --el-color-primary-light-7: color-mix(in srgb,var(--ame-brand),var(--ame-surface) 70%);
+  --el-color-primary-light-8: color-mix(in srgb,var(--ame-brand),var(--ame-surface) 82%);
+  --el-color-primary-light-9: var(--ame-tint);
+  --el-color-primary-dark-2: color-mix(in srgb,var(--ame-brand),#000 15%);
+  --el-bg-color: var(--ame-surface);
+  --el-bg-color-overlay: var(--ame-surface);
+  --el-bg-color-page: var(--ame-bg);
+  --el-text-color-primary: var(--ame-text);
+  --el-text-color-regular: var(--ame-text);
+  --el-text-color-secondary: var(--ame-muted);
+  --el-border-color: var(--ame-border);
+  --el-border-color-light: var(--ame-border);
+  --el-border-color-lighter: var(--ame-border);
+  --el-fill-color-blank: var(--ame-surface);
+  --el-fill-color-light: var(--ame-bg);
+  --el-border-radius-base: 9px;
+  --el-border-radius-small: 6px;
+  --el-mask-color: rgb(10 29 36 / .36);
+}
+* { box-sizing:border-box }
+html, body, #app { height:100%; margin:0 }
+body { font:14px/1.55 var(--el-font-family); background:var(--ame-bg); color:var(--ame-text); -webkit-font-smoothing:antialiased }
+button, textarea, input, select { font-family:inherit }
+button:focus-visible, a:focus-visible { outline:2px solid var(--ame-brand); outline-offset:2px }
+::selection { background:color-mix(in srgb,var(--ame-brand) 20%,transparent) }
+.el-button--primary:not(.is-link,.is-text,.is-plain) {
+  --el-button-bg-color:var(--ame-solid);
+  --el-button-border-color:var(--ame-solid);
+  --el-button-hover-bg-color:#098175;
+  --el-button-hover-border-color:#098175;
+  --el-button-active-bg-color:#08584e;
+  --el-button-text-color:white;
+  --el-button-hover-text-color:white;
+  --el-button-active-text-color:white;
+}
+.el-dialog, .el-message-box, .el-message { max-width:calc(100vw - 28px) }
+.el-drawer { max-width:100vw }
+.el-table { --el-table-header-bg-color:var(--ame-bg); --el-table-header-text-color:var(--ame-muted) }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; animation-iteration-count:1 !important }
+}

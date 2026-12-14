@@ -11,6 +11,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY migrations ./migrations
+COPY alembic.ini .
 
 # 目录结构与开发机一致（/app/backend/app/...），
 # config.py 按 __file__ 相对定位仓库根（/app），docs/ 与 data/ 由 compose 挂载

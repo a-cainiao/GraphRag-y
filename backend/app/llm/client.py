@@ -293,12 +293,12 @@ class MockLLMClient(BaseLLMClient):
         blocks = re.findall(r"\[(\d+)\]\s*\(([^)]*)\)\n(.+?)(?=\n\[\d+\]|$)", last_user, flags=re.S)
         if not blocks:
             return "知识库中暂时没有这方面的信息。"
-        nos = ", ".join(f"[{b[0]}]" for b in blocks[:3])
-        body_preview = blocks[0][2].strip().replace("\n", " ")[:160]
-        return (
-            f"您好！根据知识资料为您解答：\n{body_preview}…\n\n"
-            f"参考来源 {nos}。（Mock 模式回答，配置真实模型后效果更佳）"
-        )
+        no, _, body = blocks[0]
+        body = re.split(r"\n【(?:对话历史|问题)】", body, maxsplit=1)[0].strip()
+        answer = re.sub(r"^Q[：:].*?\nA[：:]\s*", "", body, flags=re.S)
+        if len(answer) > 480:
+            answer = answer[:480].rstrip() + "…"
+        return f"{answer} [{no}]\n\n*模拟回答，摘自知识库原文。*"
 
     async def chat_stream(
         self,

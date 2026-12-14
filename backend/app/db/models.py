@@ -1,4 +1,4 @@
-"""ORM 模型：9 张表。
+"""ORM 模型。
 
 约定：
 - JSON 列存 list/dict，注意 SQLAlchemy 不会跟踪原位修改，更新时须整体赋值。
@@ -75,7 +75,8 @@ class Document(Base):
 
 class Chunk(Base):
     __tablename__ = "chunks"
-    __table_args__ = (Index("ix_chunks_document_id", "document_id", "chunk_index"),)
+    __table_args__ = (Index("ix_chunks_document_id", "document_id", "chunk_index"),
+                      {"sqlite_autoincrement": True})
 
     id: Mapped[int] = mapped_column(primary_key=True)
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
@@ -134,6 +135,16 @@ class Relation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class RelationEvidence(Base):
+    """每个片段对同一关系只贡献一条证据。"""
+
+    __tablename__ = "relation_evidence"
+
+    relation_id: Mapped[int] = mapped_column(ForeignKey("relations.id", ondelete="CASCADE"), primary_key=True)
+    chunk_id: Mapped[int] = mapped_column(ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True, index=True)
+    description: Mapped[str] = mapped_column(String(500), default="")
+
+
 class EntityChunk(Base):
     __tablename__ = "entity_chunks"
 
@@ -147,8 +158,10 @@ class EntityChunk(Base):
 
 class Conversation(Base):
     __tablename__ = "conversations"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    owner_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     title: Mapped[str] = mapped_column(String(64), default="新会话")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -159,11 +172,12 @@ class Conversation(Base):
 
 class Message(Base):
     __tablename__ = "messages"
-    __table_args__ = (Index("ix_messages_conversation", "conversation_id", "id"),)
+    __table_args__ = (Index("ix_messages_conversation", "conversation_id", "id"), {"sqlite_autoincrement": True})
 
     id: Mapped[int] = mapped_column(primary_key=True)
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
+    status: Mapped[str] = mapped_column(String(16), default="complete", server_default="complete")
     content: Mapped[str] = mapped_column(Text)
     retrieval_context: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     low_confidence: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -173,8 +187,14 @@ class Message(Base):
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
     feedback: Mapped[list["Feedback"]] = relationship(
-        back_populates="message", cascade="all, delete-orphan"
+        back_populates="message", cascade="all, delete-orphan", lazy="selectin"
     )
+
+
+class RuntimeSetting(Base):
+    __tablename__ = "runtime_settings"
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
 
 
 class Feedback(Base):

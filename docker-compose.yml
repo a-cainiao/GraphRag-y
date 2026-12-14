@@ -6,7 +6,7 @@ services:
     build: ./backend
     container_name: graphrag-backend
     env_file:
-      - .env
+      - ${AME_ENV_FILE:-.env}
     environment:
       # 容器内固定路径（覆盖 .env 中的相对路径）
       DATABASE_URL: sqlite:////app/data/graphrag.db
@@ -16,7 +16,7 @@ services:
       - graphrag_data:/app/data
       - ./docs:/app/docs:ro
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -28,9 +28,10 @@ services:
     build: ./frontend
     container_name: graphrag-frontend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     restart: unless-stopped
 
 volumes:

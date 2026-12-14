@@ -1,16 +1,10 @@
-"""管理 API：审查反馈、调权、补录知识、实体合并。
-
-除 /admin/login 外全部经 require_admin 校验（ADMIN_PASSWORD 为空放行=开发模式）。
-"""
-
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_admin
-from app.core.config import get_settings
+from app.api.deps import get_db
 from app.db.base import session_factory
 from app.db.models import Feedback
 from app.services import feedback as fb_service
@@ -21,32 +15,13 @@ from app.storage import runtime
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 
-# ---------- 登录 ----------
-class LoginRequest(BaseModel):
-    password: str
-
-
-@router.post("/login")
-async def login(req: LoginRequest) -> dict:
-    expected = get_settings().admin_password
-    if not expected:
-        return {"ok": True, "dev_mode": True}
-    if req.password != expected:
-        raise HTTPException(401, "密码错误")
-    return {"ok": True}
-
-
-# ---------- 反馈审查 ----------
-admin_router = APIRouter(dependencies=[Depends(require_admin)])
-
-
-@admin_router.get("/feedback")
+@router.get("/feedback")
 async def list_feedback(
     db: Session = Depends(get_db),
     status: str | None = None,
     rating: int | None = None,
-    page: int = 1,
-    size: int = 20,
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=100),
 ) -> dict:
     q = db.query(Feedback)
     if status:
@@ -73,7 +48,7 @@ class ReviewRequest(BaseModel):
     admin_note: str | None = None
 
 
-@admin_router.patch("/feedback/{feedback_id}")
+@router.patch("/feedback/{feedback_id}")
 async def review_feedback(feedback_id: int, req: ReviewRequest, db: Session = Depends(get_db)) -> dict:
     try:
         fb = fb_service.review_feedback(db, feedback_id, req.action, req.admin_note)
@@ -82,7 +57,7 @@ async def review_feedback(feedback_id: int, req: ReviewRequest, db: Session = De
     return feedback_to_dict(fb, db=db)
 
 
-@admin_router.post("/feedback/recompute")
+@router.post("/feedback/recompute")
 async def recompute(db: Session = Depends(get_db)) -> dict:
     return fb_service.recompute_all(db)
 
@@ -92,7 +67,7 @@ class WeightRequest(BaseModel):
     weight: float
 
 
-@admin_router.post("/chunks/{chunk_id}/weight")
+@router.post("/chunks/{chunk_id}/weight")
 async def set_weight(chunk_id: int, req: WeightRequest, db: Session = Depends(get_db)) -> dict:
     try:
         chunk = fb_service.set_chunk_weight(db, chunk_id, req.weight)
@@ -108,7 +83,7 @@ class ManualDocRequest(BaseModel):
     heading: str | None = Field(default=None, max_length=100)
 
 
-@admin_router.post("/documents", status_code=201)
+@router.post("/documents", status_code=201)
 async def add_manual_document(req: ManualDocRequest, db: Session = Depends(get_db)) -> dict:
     """把补录的 Q&A 拼成标准 markdown 文档 → 走同一摄取管线。"""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -136,7 +111,7 @@ class MergeRequest(BaseModel):
     target_id: int
 
 
-@admin_router.post("/graph/merge")
+@router.post("/graph/merge")
 async def merge_entities(req: MergeRequest, db: Session = Depends(get_db)) -> dict:
     try:
         result = merger.merge_entities_manually(db, req.source_id, req.target_id)
@@ -144,6 +119,3 @@ async def merge_entities(req: MergeRequest, db: Session = Depends(get_db)) -> di
         raise HTTPException(400, str(exc)) from exc
     runtime.get_graph().rebuild(session_factory())
     return result
-
-
-router.include_router(admin_router)

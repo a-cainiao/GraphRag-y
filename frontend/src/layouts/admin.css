@@ -1,0 +1,66 @@
+.ops-heading, .ops-between, .ops-row, .ops-tools, .ops-actions, .ops-pager {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+}
+.ops-heading, .ops-between, .ops-pager { justify-content: space-between }
+.ops-heading { margin: 0 0 22px; gap: 16px }
+.ops-heading h1 { font-size: clamp(21px,3cqw,26px); letter-spacing: -.04em; line-height: 1.35; margin: 0 }
+.ops-heading p { margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: var(--ame-muted) }
+.ops-panel { border: 1px solid var(--ame-border); background: var(--ame-surface); padding: 20px; border-radius: 15px; min-width: 0 }
+.ops-panel h2, .ops-subhead { font-size: 16px; margin: 0; font-weight: 600; line-height: 1.55; color: var(--ame-text) }
+.ops-tools { padding-bottom: 16px }
+.ops-tools .el-input { width: min(100%,275px) }
+.ops-tools .el-select { width: 132px }
+.ops-actions { gap: 6px }
+.ops-actions .el-button+.el-button, .ops-row .el-button+.el-button { margin-left: 0 }
+.ops .el-button, .ops .el-input__wrapper, .ops .el-select__wrapper { border-radius: 9px }
+.ops .el-button>span, .ops-menu .el-button>span { gap: 6px }
+.ops .el-button:not(.is-link,.is-text,.el-button--small), .ops .el-input__wrapper, .ops .el-select__wrapper { min-height: 36px }
+.ops .el-drawer__header { margin: 0; padding-bottom: 18px; color: var(--ame-text); border-bottom: 1px solid var(--ame-border); overflow-wrap: anywhere }
+.ops .el-drawer__title { font-size: 17px; font-weight: 600 }
+.ops .el-drawer__body { overflow-wrap: anywhere }
+.ops .el-dialog { max-width: calc(100vw - 24px); padding: 22px; border-radius: 15px }
+.ops .el-dialog__title { font-weight: 600; font-size: 17px }
+.ops .el-dialog__body, .ops .el-drawer__body { color: var(--ame-text); font-size: 14px; line-height: 1.6 }
+.ops-icon, .ops-icon-btn {
+  display:inline-flex; align-items:center; justify-content:center;
+  width: 35px; height: 35px; border: 0; border-radius: 10px;
+  color:var(--ame-brand); background:var(--ame-tint); flex: none;
+}
+.ops-icon-btn { background:transparent; cursor:pointer; color: var(--ame-muted) }
+.ops-icon-btn:hover { background: var(--ame-tint); color:var(--ame-brand) }
+.ops-icon-btn:disabled { opacity:.45; cursor:default }
+.ops-note, .ops-empty, .ops-pager { font-size: 13px; line-height: 1.6; color: var(--ame-muted); overflow-wrap: anywhere }
+.ops-empty { text-align: center; padding: 36px 0 }
+.ops-pager { padding-top:16px }
+.ops-pager .el-pagination { flex-wrap: wrap; gap: 2px }
+.ops-pager .el-pagination.is-background button, .ops-pager .el-pagination.is-background .el-pager li { border-radius: 8px; margin: 0 2px }
+.ops-pager .el-pager li.is-active { background: var(--ame-solid)!important; color:white!important }
+.ops-list { --columns: 1fr }
+.ops-item { display:grid; grid-template-columns:var(--columns); align-items:center; gap:12px; padding:16px 12px; line-height: 1.55; border-bottom:1px solid var(--ame-border); overflow-wrap:anywhere }
+.ops-item > * { min-width:0 }
+.ops-labels { padding-block: 11px; background: var(--ame-bg); color: var(--ame-muted); font-size: 13px; border:0; border-radius: 10px }
+.ops-title { display: block; color:var(--ame-text); font-weight: 600; line-height:1.65; overflow-wrap:anywhere }
+.ops-link { border: 0; padding:0; text-align:left; background:none; color:var(--ame-brand); cursor:pointer; font:inherit; overflow-wrap:anywhere }
+.ops-link:hover { text-decoration:underline }
+.ops-clip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient:vertical; overflow: hidden; overflow-wrap:anywhere }
+.ops-status { display:inline-flex; align-items:center; gap:6px; font-size:13px; width:fit-content; color:var(--ame-muted) }
+.ops-status::before { content:''; height:7px; width:7px; border-radius:50%; background:currentColor; flex:none }
+.ops-status.success, .ops-status.resolved { color:var(--ame-brand) }
+.ops-status.partial, .ops-status.pending { color:light-dark(#a6620a,#f5be6b) }
+.ops-status.failed, .ops-error { color:light-dark(#b13337,#ff979a) }
+.ops-status.running { color:light-dark(#2f68b6,#87beff) }
+.ops-stack { display:grid; gap:14px; grid-template-columns: minmax(0,1fr); align-content:start }
+.ops-block { background: var(--ame-bg); border-radius: 12px; padding: 14px; overflow-wrap: anywhere }
+.ops-copy { white-space: pre-wrap; line-height: 1.8; overflow-wrap: anywhere; margin: 8px 0 0 }
+.ops-inline-error { display:flex; align-items:center; justify-content:center; gap:16px; flex-wrap:wrap; padding:28px 0; color:var(--ame-muted); font-size:14px }
+@container (max-width: 760px) {
+ .ops-panel { padding: 15px }
+ .ops-item { display:flex; flex-wrap:wrap; gap:10px; padding:16px 0 }
+ .ops-item > :first-child { flex-basis: 100% }
+ .ops-actions { flex:1 1 auto; justify-content:flex-end }
+ .ops-labels { display:none }
+ .ops-tools { gap:8px }
+ .ops-tools .el-input { width:100% }
+ .ops-tools .el-select { flex:1 1 106px; min-width:0 }
+ .ops-heading { margin-bottom:16px; gap:12px }
+}

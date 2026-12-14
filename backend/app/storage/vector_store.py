@@ -35,7 +35,7 @@ class VectorStore:
             vecs: list[np.ndarray] = []
             for chunk_id, blob in q.all():
                 vec = np.frombuffer(blob, dtype=np.float32)
-                if vec.size != self._dim:
+                if vec.size != self._dim or not np.isfinite(vec).all():
                     continue
                 ids.append(chunk_id)
                 vecs.append(vec)
@@ -48,23 +48,46 @@ class VectorStore:
             db.close()
 
     # ---------- 增删 ----------
+    def replace_many(
+        self, removed_ids: list[int], vectors: dict[int, np.ndarray], *, embedding_model: str | None = None,
+    ) -> None:
+        """一次替换整批向量。先校验再更新，保留未变动行的相对顺序。"""
+        drop = set(removed_ids)
+        if self._embedding_model and embedding_model is not None and embedding_model != self._embedding_model:
+            # 与 load 规则一致，不能把同维度的其他模型向量混入检索。
+            drop.update(vectors)
+            vectors = {}
+        checked = {}
+        for cid, vector in vectors.items():
+            vec = np.asarray(vector, dtype=np.float32).reshape(-1)
+            if vec.size != self._dim or not np.isfinite(vec).all():
+                raise ValueError(f"向量维度或数值异常，期望维度 {self._dim}")
+            checked[cid] = vec
+
+        drop.difference_update(checked)
+        additions = [cid for cid in checked if cid not in self._row_of]
+        if not additions and not any(cid in self._row_of for cid in drop):
+            for cid, vec in checked.items():
+                self._matrix[self._row_of[cid]] = vec
+            return
+
+        ids = [cid for cid in self._ids if cid not in drop]
+        matrix = np.empty((len(ids) + len(additions), self._dim), dtype=np.float32)
+        if len(ids) == self.count:
+            matrix[:len(ids)] = self._matrix
+        elif ids:
+            matrix[:len(ids)] = self._matrix[[self._row_of[cid] for cid in ids]]
+        ids.extend(additions)
+        row_of = {cid: i for i, cid in enumerate(ids)}
+        for cid, vec in checked.items():
+            matrix[row_of[cid]] = vec
+        self._ids, self._row_of, self._matrix = ids, row_of, matrix
+
     def add(self, chunk_id: int, vector: np.ndarray) -> None:
-        vec = np.asarray(vector, dtype=np.float32).reshape(-1)
-        if vec.size != self._dim:
-            raise ValueError(f"向量维度不符：期望 {self._dim}，实际 {vec.size}")
-        self.remove([chunk_id])
-        self._row_of[chunk_id] = len(self._ids)
-        self._ids.append(chunk_id)
-        self._matrix = np.vstack([self._matrix, vec[None, :]]) if self.count else vec[None, :].copy()
+        self.replace_many([], {chunk_id: vector})
 
     def remove(self, chunk_ids: list[int]) -> None:
-        drop_rows = {self._row_of[cid] for cid in chunk_ids if cid in self._row_of}
-        if not drop_rows:
-            return
-        keep = [i for i in range(len(self._ids)) if i not in drop_rows]
-        self._ids = [self._ids[i] for i in keep]
-        self._matrix = self._matrix[keep] if keep else np.zeros((0, self._dim), dtype=np.float32)
-        self._row_of = {cid: i for i, cid in enumerate(self._ids)}
+        self.replace_many(chunk_ids, {})
 
     # ---------- 检索 ----------
     def search(

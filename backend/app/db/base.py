@@ -66,11 +66,10 @@ def session_factory() -> sessionmaker[Session]:
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI 依赖：按请求发放会话，结束自动关闭。"""
+    """按请求发放会话，关闭时释放连接。写操作由服务显式提交。"""
     db = session_factory()()
     try:
         yield db
-        db.commit()
     except Exception:
         db.rollback()
         raise

@@ -2,7 +2,7 @@
 
 SQLite 是唯一持久真相；本类只做内存操作层：
 - load/rebuild：从库全量重建（库 <1MB，全量重载 <100ms，规避双写不一致）
-- alias_map：规范化名/别名 → entity_id
+- resolve_all：规范化名/别名 → 候选实体
 - subgraph：BFS 多跳邻域（供检索与可视化）
 """
 
@@ -18,7 +18,7 @@ logger = get_logger(__name__)
 class GraphStore:
     def __init__(self) -> None:
         self._graph = nx.MultiDiGraph()
-        self._alias_map: dict[str, int] = {}
+        self._candidates: dict[str, list[int]] = {}
 
     # ---------- 基本属性 ----------
     @property
@@ -35,8 +35,8 @@ class GraphStore:
 
     @property
     def alias_map(self) -> dict[str, int]:
-        """规范化名/别名 → entity_id（供归并器复制使用）。"""
-        return self._alias_map
+        """兼容旧调用方，仅返回无歧义的名称。"""
+        return {k: ids[0] for k, ids in self._candidates.items() if len(ids) == 1}
 
     # ---------- 加载 ----------
     def load(self, session_factory) -> None:
@@ -44,8 +44,8 @@ class GraphStore:
         db = session_factory()
         try:
             graph = nx.MultiDiGraph()
-            alias_map: dict[str, int] = {}
-            for e in db.query(Entity).all():
+            candidates: dict[str, list[int]] = {}
+            for e in db.query(Entity).order_by(Entity.mention_count.desc(), Entity.id):
                 graph.add_node(
                     e.id,
                     name=e.name,
@@ -55,11 +55,10 @@ class GraphStore:
                     mention_count=e.mention_count,
                     weight=e.weight,
                 )
-                alias_map[normalize_name(e.name)] = e.id
-                for alias in e.aliases or []:
+                for alias in [e.name, *(e.aliases or [])]:
                     key = normalize_name(alias)
-                    if key:
-                        alias_map.setdefault(key, e.id)
+                    if key and e.id not in candidates.setdefault(key, []):
+                        candidates[key].append(e.id)
             for r in db.query(Relation).all():
                 if r.source_entity_id in graph and r.target_entity_id in graph:
                     graph.add_edge(
@@ -72,7 +71,7 @@ class GraphStore:
                         evidence_count=r.evidence_count,
                     )
             self._graph = graph
-            self._alias_map = alias_map
+            self._candidates = candidates
         finally:
             db.close()
 
@@ -81,8 +80,12 @@ class GraphStore:
 
     # ---------- 查询 ----------
     def resolve(self, name: str) -> int | None:
-        """按规范名/别名精确解析实体 id。"""
-        return self._alias_map.get(normalize_name(name))
+        """同名异类或共享别名时，交由调用方使用 resolve_all 消歧。"""
+        ids = self.resolve_all(name)
+        return ids[0] if len(ids) == 1 else None
+
+    def resolve_all(self, name: str) -> list[int]:
+        return list(self._candidates.get(normalize_name(name), []))
 
     def has_entity(self, entity_id: int) -> bool:
         return entity_id in self._graph
@@ -119,6 +122,7 @@ class GraphStore:
         for src, tgt, key, data in self._graph.out_edges(entity_id, keys=True, data=True):
             rows.append({
                 "direction": "out",
+                "relation_id": data["relation_id"],
                 "other_id": tgt,
                 "relation_type": data.get("relation_type", ""),
                 "description": data.get("description", ""),
@@ -128,6 +132,7 @@ class GraphStore:
         for src, tgt, key, data in self._graph.in_edges(entity_id, keys=True, data=True):
             rows.append({
                 "direction": "in",
+                "relation_id": data["relation_id"],
                 "other_id": src,
                 "relation_type": data.get("relation_type", ""),
                 "description": data.get("description", ""),
@@ -139,32 +144,32 @@ class GraphStore:
 
     def subgraph(self, entity_ids: list[int], hops: int = 1, neighbor_limit: int = 15, max_nodes: int = 80) -> dict:
         """以 seed 实体为中心 BFS 扩展，返回 {nodes, edges}（含 seed）。"""
-        G = self._graph
-        visited: set[int] = set()
-        frontier = {eid for eid in entity_ids if eid in G}
-        visited |= frontier
+        frontier = list(dict.fromkeys(eid for eid in entity_ids if eid in self._graph))[:max_nodes]
+        visited = dict.fromkeys(frontier)
+        seen_edges = set()
         edges: list[dict] = []
         for _ in range(max(hops, 0)):
-            nxt: set[int] = set()
+            nxt = []
             for eid in frontier:
                 for row in self.neighbors(eid, neighbor_limit):
                     other = row["other_id"]
+                    if row["relation_id"] in seen_edges:
+                        continue
+                    if other not in visited:
+                        if len(visited) >= max_nodes:
+                            continue
+                        visited[other] = None
+                        nxt.append(other)
+                    seen_edges.add(row["relation_id"])
                     edges.append({
+                        "relation_id": row["relation_id"],
                         "source": eid if row["direction"] == "out" else other,
                         "target": other if row["direction"] == "out" else eid,
                         "relation_type": row["relation_type"],
                         "description": row["description"],
                         "evidence_count": row["evidence_count"],
                     })
-                    if other not in visited:
-                        nxt.add(other)
-            # 防止规模失控
-            room = max_nodes - len(visited)
-            for i, nid in enumerate(nxt):
-                if i >= room:
-                    break
-                visited.add(nid)
-            frontier = visited & nxt if room > 0 else set()
+            frontier = nxt
             if not frontier:
                 break
 

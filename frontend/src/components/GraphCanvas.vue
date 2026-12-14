@@ -1,101 +1,69 @@
 <template>
-  <div ref="containerRef" class="graph-canvas"></div>
+  <div class="frame">
+    <div ref="canvas" class="graph-canvas" role="img" :aria-label="'知识图谱，共 ' + nodes.length + ' 个节点，' + edges.length + ' 条关系。可使用节点列表浏览详情。'"></div>
+    <div class="controls">
+      <button class="ops-icon-btn" aria-label="放大" @click="zoom(1.3)"><Plus :size="17"/></button>
+      <button class="ops-icon-btn" aria-label="缩小" @click="zoom(0.75)"><Minus :size="17"/></button>
+      <button class="ops-icon-btn" aria-label="适应画布" @click="graph?.fit()"><Scan :size="17"/></button>
+    </div>
+  </div>
 </template>
-
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { DataSet, Network } from 'vis-network/standalone'
+import { Network } from 'vis-network/esnext'
+import { Minus, Plus, Scan } from 'lucide-vue-next'
+import { categories } from '../views/admin/admin'
 import type { GraphEdge, GraphNode } from '../types'
 
 const props = defineProps<{ nodes: GraphNode[]; edges: GraphEdge[]; seedIds?: number[] }>()
-const emit = defineEmits<{ (e: 'nodeClick', id: number): void }>()
+const emit = defineEmits<{ nodeClick: [id: number] }>()
+const canvas = ref<HTMLElement>()
+let graph: Network | undefined
+let observer: MutationObserver | undefined
 
-const containerRef = ref<HTMLElement>()
-let network: Network | null = null
-let nodesDataset: DataSet<any> | null = null
-let edgesDataset: DataSet<any> | null = null
-
-// 实体类型配色
-const GROUP_COLORS: Record<string, string> = {
-  Product: '#e6a23c',
-  Feature: '#409eff',
-  Page: '#67c23a',
-  Concept: '#909399',
-  Community: '#f56c6c',
-  Command: '#9a6fe0',
-  Action: '#17c3b2',
-  Rule: '#c0c4cc',
-  Role: '#f39c12',
+function zoom(factor: number) {
+  if (graph) graph.moveTo({ scale: Math.min(4, Math.max(.1, graph.getScale() * factor)) })
 }
-
-function nodeStyle(n: GraphNode, isSeed: boolean) {
-  return {
-    id: n.id,
-    label: n.name,
-    group: n.entity_type,
-    title: `${n.entity_type}｜${n.description || ''}`,
-    shape: isSeed ? 'dot' : 'dot',
-    size: isSeed ? 18 : 10 + Math.min((n.mention_count || 1), 20) * 0.5,
-    font: { face: 'Microsoft YaHei', size: 13 },
-    borderWidth: isSeed ? 3 : 1,
-  }
-}
-
-function edgeStyle(e: GraphEdge) {
-  return {
-    id: `${e.source}-${e.relation_type}-${e.target}`,
-    from: e.source,
-    to: e.target,
-    label: e.relation_type,
-    title: e.description,
-    font: { size: 10, color: '#909399', face: 'Microsoft YaHei', strokeWidth: 0 },
-    arrows: 'to',
-    color: { color: '#c0c4cc', highlight: '#409eff' },
-  }
-}
-
 function render() {
-  if (!containerRef.value) return
-  const seed = new Set(props.seedIds || [])
-  const nodes = new DataSet(props.nodes.map((n) => nodeStyle(n, seed.has(n.id))))
-  const edges = new DataSet(props.edges.map(edgeStyle))
-
-  if (!network) {
-    const groups: Record<string, { color: string }> = {}
-    for (const [g, color] of Object.entries(GROUP_COLORS)) groups[g] = { color }
-    network = new Network(
-      containerRef.value,
-      { nodes, edges },
-      {
-        groups,
-        physics: { enabled: true, stabilization: { iterations: 200 } },
-        interaction: { hover: true },
-      },
-    )
-    network.on('click', (params: any) => {
-      if (params.nodes?.length) emit('nodeClick', Number(params.nodes[0]))
-    })
-    nodesDataset = nodes
-    edgesDataset = edges
-  } else {
-    nodesDataset?.clear()
-    edgesDataset?.clear()
-    nodesDataset?.add(props.nodes.map((n) => nodeStyle(n, seed.has(n.id))))
-    edgesDataset?.add(props.edges.map(edgeStyle))
-  }
+  if (!canvas.value || !graph) return
+  const style = getComputedStyle(canvas.value)
+  const color = (name: string) => style.getPropertyValue('--ame-' + name).trim()
+  const seeds = new Set(props.seedIds)
+  const nodes = props.nodes.map(n => {
+    const fill = categories[n.entity_type]?.color || color('muted')
+    return {
+      id:n.id, label:n.name, size:seeds.has(n.id) ? 19 : 9 + Math.min(n.mention_count || 1,15) / 2,
+      color: { background:fill, border:seeds.has(n.id) ? color('text') : color('surface'), highlight:{background:fill,border:color('brand')} },
+      borderWidth:2, borderWidthSelected:4,
+      font:{ face:'Microsoft YaHei', size:18, color:color('text'), strokeWidth:4, strokeColor:color('surface') },
+    }
+  })
+  const edges = props.edges.map(e => ({
+    from:e.source, to:e.target, label:e.relation_type,
+    font:{ face:'Microsoft YaHei', size:15, color:color('muted'), strokeWidth:3, strokeColor:color('surface') },
+    color:{ color:color('muted'), opacity:.7, highlight:color('brand'), hover:color('brand') },
+  }))
+  graph.setData({ nodes, edges })
 }
-
-onMounted(render)
-watch(() => [props.nodes, props.edges], render, { deep: false })
-onBeforeUnmount(() => network?.destroy())
+onMounted(() => {
+  if (!canvas.value) return
+  graph = new Network(canvas.value, {}, {
+    nodes:{ shape:'dot' },
+    edges:{ arrows:{ to:{enabled:true,scaleFactor:.5} }, width:1.5, selectionWidth:2, smooth:{enabled:true,type:'continuous', roundness:.15} },
+    physics:{ stabilization:{ iterations:180 }, barnesHut:{ springLength:125, avoidOverlap:.45, gravitationalConstant:-1300 } },
+    interaction:{ hover:true, hoverConnectedEdges:true, selectConnectedEdges:true },
+    layout:{ randomSeed:5 },
+  })
+  graph.on('click', ({ nodes }) => { if (nodes?.length) emit('nodeClick', Number(nodes[0])) })
+  observer = new MutationObserver(render)
+  observer.observe(document.documentElement, { attributes:true, attributeFilter:['class'] })
+  render()
+})
+watch(() => [props.nodes,props.edges], render)
+onBeforeUnmount(() => { observer?.disconnect(); graph?.destroy() })
 </script>
-
 <style scoped>
-.graph-canvas {
-  width: 100%;
-  height: 100%;
-  background: #fff;
-  border-radius: 8px;
-  border: 1px solid #e4e7ed;
-}
+.frame { position:relative; height:clamp(400px,55vh,700px); border:1px solid var(--ame-border); border-radius:12px; overflow:hidden; background-image:radial-gradient(var(--ame-border) 1px,transparent 1px); background-size:18px 18px }
+.graph-canvas { height:100%; width:100% }
+.controls { position:absolute; bottom:12px; right:12px; background:var(--ame-surface); border-radius:10px; padding:3px; border:1px solid var(--ame-border); display:grid }
 </style>

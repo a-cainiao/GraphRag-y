@@ -1,202 +1,200 @@
 <template>
-  <div class="documents-view">
-    <div class="toolbar">
-      <el-upload :show-file-list="false" :before-upload="onUpload" accept=".md,.txt">
-        <el-button type="primary">上传文档（.md / .txt）</el-button>
-      </el-upload>
-      <el-button @click="scan">扫描 docs/ 目录</el-button>
-      <el-button @click="load">刷新</el-button>
-      <span v-if="scanning" class="hint">摄取中…</span>
+  <div class="ops-heading">
+    <div><h1>知识文档</h1><p>文档入库后，客服就能根据原文回答问题。</p></div>
+    <div class="ops-row">
+      <el-button :loading="scanning" @click="scan"><FolderSearch :size="16"/>扫描目录</el-button>
+      <el-button type="primary" @click="uploadOpen = true"><Upload :size="16"/>上传文档</el-button>
     </div>
-
-    <el-table :data="documents" v-loading="loading" stripe>
-      <el-table-column prop="id" label="ID" width="60" />
-      <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
-      <el-table-column prop="filename" label="文件" min-width="160" show-overflow-tooltip />
-      <el-table-column label="来源" width="90">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.source_type === 'manual' ? 'warning' : row.source_type === 'scan' ? 'info' : 'success'">
-            {{ { upload: '上传', scan: '扫描', manual: '补录' }[row.source_type as string] || row.source_type }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="任务状态" width="180">
-        <template #default="{ row }">
-          <el-tag v-if="row.latest_job" size="small" :type="jobTagType(row.latest_job.status)">
-            {{ jobText(row.latest_job) }}
-          </el-tag>
-          <el-tag v-else size="small" type="info">未摄取</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="char_count" label="字数" width="80" />
-      <el-table-column label="操作" width="220" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" @click="showChunks(row)">分块</el-button>
-          <el-button size="small" @click="reingest(row)">重新摄取</el-button>
-          <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <el-drawer v-model="chunksDrawer" :title="`分块列表 · ${activeDoc?.title || ''}`" size="520px">
-      <el-table :data="chunks" v-loading="chunksLoading" size="small">
-        <el-table-column label="类型" width="70">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain">{{ row.chunk_type }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="内容" min-width="260">
-          <template #default="{ row }">
-            <div class="chunk-path">{{ row.heading_path }}</div>
-            <div class="chunk-content">{{ row.content.slice(0, 120) }}{{ row.content.length > 120 ? '…' : '' }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="权重" width="110">
-          <template #default="{ row }">
-            <span :class="{ low: row.weight < 0.6, high: row.weight > 1.1 }">{{ row.weight }}</span>
-            <div class="counts">👍{{ row.pos_count }} 👎{{ row.neg_count }}</div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-drawer>
   </div>
+  <section class="ops-panel">
+    <form class="ops-tools" @submit.prevent="load(1)">
+      <el-input v-model="query" placeholder="搜索标题或文件名" :prefix-icon="Search" clearable maxlength="200" @clear="load(1)"/>
+      <el-select v-model="status" aria-label="任务状态" placeholder="全部状态" clearable @change="load(1)">
+        <el-option v-for="(label,key) in statuses" :key="key" :label="label" :value="key"/>
+      </el-select>
+      <el-button native-type="submit">查询</el-button>
+      <button type="button" class="ops-icon-btn" title="刷新" aria-label="刷新" @click="load()"><RefreshCw :size="16"/></button>
+    </form>
+    <div v-if="rows.length" class="ops-row batch">
+      <el-checkbox :model-value="allSelected" :disabled="working || !available.length" :indeterminate="!!selected.length && !allSelected" @change="selectAll">全选本页</el-checkbox>
+      <el-button v-if="selected.length" link type="primary" :loading="working" @click="rebuild(selected)">重新入库（{{ selected.length }}）</el-button>
+    </div>
+    <PagedList class="docs" v-bind="{ loading, current, size, total, error }" @load="load">
+      <template #empty>{{ query || status ? '没有符合条件的文档' : '上传 Markdown 或 TXT 文件，也可以扫描 docs 目录。' }}</template>
+      <div class="ops-item ops-labels"><span>文档名称</span><span>来源</span><span>知识片段</span><span>任务进度</span><span>操作</span></div>
+      <div v-for="d of rows" :key="d.id" class="ops-item">
+        <div class="doc">
+          <el-checkbox :model-value="selected.includes(d.id)" :aria-label="'选择' + d.title" :disabled="working || isActive(d.latest_job?.status)" @change="toggle(d.id, $event)" />
+          <span class="ops-icon"><FileText :size="17"/></span>
+          <div>
+            <button class="ops-link" @click="showChunks(d)"><strong>{{ d.title }}</strong></button>
+            <div class="ops-note">{{ d.filename }} · {{ d.char_count.toLocaleString() }} 字</div>
+          </div>
+        </div>
+        <span class="ops-note">{{ sources[d.source_type] || d.source_type }}</span>
+        <button class="ops-link" @click="showChunks(d)">{{ d.chunk_count ?? 0 }} 个片段</button>
+        <div v-if="d.latest_job">
+          <button class="ops-link" @click="jobId = d.latest_job.id">
+            <span class="ops-status" :class="d.latest_job.status">{{ statuses[d.latest_job.status] }}</span>
+          </button>
+          <div class="ops-note" v-if="d.latest_job.status === 'running'">{{ steps[d.latest_job.step] }}</div>
+        </div>
+        <span v-else class="ops-note">未处理</span>
+        <div class="ops-actions">
+          <el-button v-if="canRetry(d.latest_job?.status)" link type="primary" @click="jobId = d.latest_job!.id">查看并重试</el-button>
+          <el-button v-else link type="primary" :disabled="working || isActive(d.latest_job?.status)" @click="rebuild([d.id])">重新入库</el-button>
+          <button type="button" :disabled="working || isActive(d.latest_job?.status)" class="ops-icon-btn remove" :aria-label="'删除' + d.title" title="删除" @click="remove(d)"><Trash2 :size="16"/></button>
+        </div>
+      </div>
+    </PagedList>
+  </section>
+
+  <el-dialog v-model="uploadOpen" title="上传文档" width="470px" :close-on-click-modal="!working" :show-close="!working" :close-on-press-escape="!working">
+    <el-upload v-model:file-list="files" drag multiple accept=".md,.txt" :disabled="working" :auto-upload="false">
+      <FileUp :size="32" color="var(--ame-brand)"/>
+      <div class="ops-title">拖放文件到这里，或点击选择</div>
+      <div class="ops-note">支持多个 Markdown (.md) 或 TXT 文件</div>
+    </el-upload>
+    <div class="ops-error" v-for="failure in failures" :key="failure">{{ failure }}</div>
+    <template #footer>
+      <el-button :disabled="working" @click="uploadOpen = false">取消</el-button>
+      <el-button type="primary" :loading="working" :disabled="!files.length" @click="upload">上传并入库</el-button>
+    </template>
+  </el-dialog>
+  <el-drawer :model-value="!!active" :title="'知识片段 · ' + active?.title" size="min(560px,100%)" @close="active = undefined">
+    <el-skeleton v-if="busy" animated/>
+    <div v-else-if="chunkError" class="ops-error">{{ chunkError }}</div>
+    <div v-else-if="!chunks.length" class="ops-empty">还没有可用片段，请查看任务进度。</div>
+    <div v-else class="ops-stack">
+      <div v-for="c in chunks" :key="c.id" class="ops-block">
+        <div class="ops-note">片段 #{{ c.id }} · {{ c.heading_path || '正文' }}</div>
+        <p class="ops-copy">{{ c.content }}</p>
+        <div class="ops-row weight">
+          <span class="ops-note">有帮助 {{ c.pos_count }} · 没解决 {{ c.neg_count }}</span>
+          <el-button link type="primary" @click="editWeight(c)">检索权重 {{ c.weight }} <Pencil :size="13"/></el-button>
+        </div>
+      </div>
+    </div>
+  </el-drawer>
+  <JobDetails :id="jobId" @close="jobId = null" @retry="jobId = $event; load()" @finish="load()" />
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  deleteDocument,
-  getDocumentChunks,
-  listDocuments,
-  reingestDocument,
-  scanDocs,
-  uploadDocument,
-} from '../../api/admin'
+import { ref, computed, watch } from 'vue'
+import { ElMessage, ElMessageBox, type UploadUserFile, ElButton, ElCheckbox, ElDialog, ElDrawer, ElInput, ElOption, ElSelect, ElSkeleton, ElUpload } from 'element-plus'
+import { FileText, FileUp, FolderSearch, RefreshCw, Search, Trash2, Upload, Pencil } from 'lucide-vue-next'
+import { deleteDocument, getDocumentChunks, listDocuments, reingestDocument, scanDocs, uploadDocument, setChunkWeight } from '../../api/admin'
 import type { ChunkRow, DocumentRow } from '../../types'
+import { confirmAction, report, steps, statuses, errorText, usePage, isActive, canRetry } from './admin'
+import PagedList from './PagedList.vue'
+import JobDetails from './JobDetails.vue'
 
-const documents = ref<DocumentRow[]>([])
-const loading = ref(false)
+const sources: Record<string, string> = { upload: '上传', manual: '补录', scan: '扫描' }
+const status = ref('')
+const query = ref('')
+const jobId = ref<number | null>(null)
+const selected = ref<number[]>([])
+const working = ref(false)
 const scanning = ref(false)
-const chunksDrawer = ref(false)
-const chunksLoading = ref(false)
-const chunks = ref<ChunkRow[]>([])
-const activeDoc = ref<DocumentRow | null>(null)
-let pollTimer: number | undefined
+const uploadOpen = ref(false)
+const files = ref<UploadUserFile[]>([])
+const failures = ref<string[]>([])
+const { rows, loading, current, size, total, load, error } = usePage(
+  (page, size) => listDocuments({ page, size, q: query.value.trim() || undefined, status: status.value || undefined }),
+  items => items.some(d => isActive(d.latest_job?.status)),
+)
+const available = computed(() => rows.value.filter(d => !isActive(d.latest_job?.status)).map(d => d.id))
+const allSelected = computed(() => !!available.value.length && selected.value.length === available.value.length)
+function selectAll(on: boolean | string | number) {
+  selected.value = on ? [...available.value] : []
+}
+function toggle(id: number, on: boolean | string | number) {
+  selected.value = on ? [...selected.value, id] : selected.value.filter(value => value !== id)
+}
+watch(rows, () => { selected.value = selected.value.filter(id => available.value.includes(id)) })
+watch(uploadOpen, () => { files.value = []; failures.value = [] })
 
-async function load() {
-  loading.value = true
-  try {
-    documents.value = await listDocuments()
-    schedulePoll()
-  } finally {
-    loading.value = false
+async function upload() {
+  if (working.value) return
+  working.value = true
+  failures.value = []
+  const failed: UploadUserFile[] = []
+  for (const item of files.value) {
+    if (!item.raw) continue
+    try { await uploadDocument(item.raw) }
+    catch (e) {
+      failures.value.push(item.name + ' · ' + errorText(e))
+      failed.push(item)
+    }
+  }
+  const count = files.value.length - failed.length
+  files.value = failed
+  working.value = false
+  if (count > 0) {
+    ElMessage.success('已创建 ' + count + ' 个任务')
+    if (!failed.length) uploadOpen.value = false
+    await load(1)
   }
 }
-
-// 有进行中的任务时轮询
-function schedulePoll() {
-  const running = documents.value.some((d) => ['pending', 'running'].includes(d.latest_job?.status || ''))
-  if (running && !pollTimer) {
-    scanning.value = true
-    pollTimer = window.setInterval(async () => {
-      documents.value = await listDocuments()
-      const still = documents.value.some((d) => ['pending', 'running'].includes(d.latest_job?.status || ''))
-      if (!still) {
-        clearInterval(pollTimer)
-        pollTimer = undefined
-        scanning.value = false
-      }
-    }, 2000)
-  }
-}
-
-onMounted(load)
-onUnmounted(() => pollTimer && clearInterval(pollTimer))
-
-async function onUpload(file: File) {
-  try {
-    const r = await uploadDocument(file)
-    ElMessage.success(`已创建摄取任务：${r.title}`)
-    await load()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '上传失败')
-  }
-  return false // 阻止 el-upload 默认行为
-}
-
 async function scan() {
-  const r = await scanDocs()
-  if (r.created) ElMessage.success(`新增 ${r.created} 个文档，摄取中`)
-  else ElMessage.info('没有新文档')
-  await load()
-}
-
-async function reingest(row: DocumentRow) {
-  await reingestDocument(row.id)
-  ElMessage.success('已发起重新摄取')
-  await load()
-}
-
-async function remove(row: DocumentRow) {
+  scanning.value = true
   try {
-    await ElMessageBox.confirm(`删除文档「${row.title}」及其分块与图谱溯源？`, '警告', { type: 'warning' })
-  } catch {
-    return
-  }
-  await deleteDocument(row.id)
-  ElMessage.success('已删除')
+    const data = await scanDocs()
+    ElMessage.success('新增 ' + data.created + ' 篇文档，跳过 ' + data.skipped + ' 篇')
+    await load(1)
+  } catch (e) { report(e) }
+  finally { scanning.value = false }
+}
+async function rebuild(ids: number[]) {
+  if (working.value || !await confirmAction('将重新处理 ' + ids.length + ' 篇文档并更新图谱。', '重新入库')) return
+  working.value = true
+  const results = await Promise.allSettled(ids.map(reingestDocument))
+  const failed = results.filter(r => r.status === 'rejected')
+  if (failed.length) ElMessage.warning(failed.length + ' 个任务未提交，请刷新后重试')
+  else ElMessage.success('已提交 ' + ids.length + ' 个任务')
+  selected.value = []
+  working.value = false
   await load()
 }
-
-async function showChunks(row: DocumentRow) {
-  activeDoc.value = row
-  chunksDrawer.value = true
-  chunksLoading.value = true
+async function remove(d: DocumentRow) {
+  if (!await confirmAction('删除「' + d.title + '」及其知识片段、关联证据？删除后无法恢复。', '删除文档')) return
   try {
-    chunks.value = await getDocumentChunks(row.id)
-  } finally {
-    chunksLoading.value = false
-  }
+    await deleteDocument(d.id)
+    ElMessage.success('已删除文档')
+    await load()
+  } catch (e) { report(e) }
 }
 
-function jobTagType(status?: string) {
-  return { success: 'success', partial: 'warning', failed: 'danger', running: 'primary', pending: 'info' }[status || ''] || 'info'
+const active = ref<DocumentRow>()
+const busy = ref(false)
+const chunkError = ref('')
+const chunks = ref<ChunkRow[]>([])
+async function showChunks(doc: DocumentRow) {
+  active.value = doc
+  busy.value = true
+  chunkError.value = ''
+  try {
+    const items = await getDocumentChunks(doc.id)
+    if (active.value?.id === doc.id) chunks.value = items
+  } catch (e) { if (active.value?.id === doc.id) chunkError.value = errorText(e) }
+  finally { if (active.value?.id === doc.id) busy.value = false }
 }
-
-function jobText(job: NonNullable<DocumentRow['latest_job']>) {
-  const map: Record<string, string> = { success: '完成', partial: '部分完成', failed: '失败', running: '摄取中', pending: '排队中' }
-  return map[job.status] || job.status
+async function editWeight(chunk: ChunkRow) {
+  const result = await ElMessageBox.prompt('全量重算或新反馈可能覆盖手动调整。', '调整片段检索权重', {
+    inputValue: String(chunk.weight), inputPattern: /^\d+(\.\d+)?$/, inputErrorMessage: '请输入正数',
+  }).catch(() => null)
+  if (!result) return
+  try {
+    const data = await setChunkWeight(chunk.id, Number(result.value))
+    chunk.weight = data.weight
+    ElMessage.success('已更新权重')
+  } catch (e) { report(e) }
 }
 </script>
-
 <style scoped>
-.toolbar {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 14px;
-}
-.hint {
-  color: #e6a23c;
-  font-size: 13px;
-}
-.chunk-path {
-  font-size: 12px;
-  color: #909399;
-}
-.chunk-content {
-  font-size: 12px;
-  color: #303133;
-}
-.counts {
-  font-size: 11px;
-  color: #c0c4cc;
-}
-.low {
-  color: #f56c6c;
-}
-.high {
-  color: #67c23a;
-}
+.docs { --columns: minmax(0,1fr) 66px 86px 105px 132px }
+.doc { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center; gap:10px; width:100% }
+.batch { margin: -4px 0 8px; padding-left:12px }
+.remove:hover { color:var(--el-color-danger); background:var(--el-color-danger-light-9) }
+.weight { justify-content:space-between; margin-top:10px }
 </style>

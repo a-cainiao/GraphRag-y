@@ -1,127 +1,71 @@
-# GraphRAG 客服问答系统
+# Ame · GraphRAG 客服问答
 
-基于知识图谱增强检索（GraphRAG）的中文客服问答系统，覆盖完整闭环：
-**数据输入 → 模型抽取 → 图谱更新 → 增强检索 → 反馈优化**。
+中文客服与知识运营后台。客服页支持流式回答、可点击原文、反馈、历史搜索与改名、手机布局和浅色/深色主题。管理台提供数据概览、知识文档、知识图谱、任务中心、对话管理、反馈管理与系统设置。
 
-```
-docs/ 知识文档（.md）
-   │ 上传 / 目录扫描 / 反馈补录（后台任务）
-   ▼
-[摄取] 解析 → 结构感知分块 → LLM 实体/关系抽取 → 实体归并 → 图谱增量更新(SQLite+NetworkX) → 向量化
-   ▼
-[检索] query 改写 → 向量召回×chunk权重 → 查询实体匹配 → 图谱多跳扩展 → RRF 融合 → 上下文组装
-   ▼
-[回答] SSE 流式 + [n] 引用来源 + 低置信致歉
-   ▼
-[反馈] 👍/👎 → chunk 权重自动升降 → 管理台审查 → 知识缺口分析 → 补录知识 → 重新摄取（闭环）
-```
+## 本地运行
 
-## 功能总览
+推荐 Python 3.12 或 3.13、Node.js 22。首次在项目根目录执行以下 PowerShell 命令。已有配置文件会保留。
 
-| 环节 | 实现 |
-|---|---|
-| 数据输入 | `docs/` 目录扫描（启动自动 + 手动触发）、后台上传 `.md/.txt`、反馈闭环补录 |
-| 模型抽取 | LLM 逐 chunk 抽取实体（9 类体系）/关系，Q&A 话术对完整保留不切碎 |
-| 图谱更新 | 别名归一 + 同类型模糊合并（difflib≥0.85）+ 孤儿清理 + 管理台手工合并 |
-| 增强检索 | 向量 × 反馈权重 + 图谱多跳扩展 + RRF 融合，回答带可点击引用与图路径标记 |
-| 反馈优化 | `weight=clamp(0.85^踩×1.05^赞, 0.2, 1.5)` 自动调权；dismissed 回滚；全量重算幂等；缺口分析驱动补录 |
-
-## 技术栈
-
-| 层 | 技术 |
-|---|---|
-| 后端 | Python 3.12 · FastAPI · SQLAlchemy 2 · SSE · asyncio 后台任务 |
-| LLM | OpenAI 兼容 API（base_url + api_key 可配；问答/抽取/向量模型分离配置；内置 Mock 模式） |
-| 图谱 | NetworkX 内存图（MultiDiGraph）+ SQLite 持久真相（全量重载，规避双写不一致） |
-| 向量 | SQLite float32 BLOB + numpy 余弦（零外部向量库） |
-| 前端 | Vue 3 · TypeScript · Vite · Pinia · Element Plus · vis-network |
-| 部署 | Docker Compose / Windows bat 脚本，共用根目录 `.env` |
-
-## 快速开始
-
-### 方式一：本机直接运行（Windows）
-
-```bat
-:: 1. 准备配置（首次）
-copy .env.example .env
-::    编辑 .env：填 LLM_BASE_URL / LLM_API_KEY / LLM_CHAT_MODEL 等
-::    （不填真实 API 也可跑通：默认 LLM_MOCK=true 用内置 Mock）
-
-:: 2. 初始化后端环境（首次）
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 python -m venv .venv
-.venv\Scripts\pip install -r backend\requirements.txt
-
-:: 3. 启动（双击 scripts 里的两个 bat，或命令行）
-scripts\start_backend.bat    :: 后端 http://127.0.0.1:8000 （API 文档 /api/docs）
-scripts\start_frontend.bat   :: 前端 http://localhost:5173
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+npm --prefix frontend ci --no-fund --no-audit
 ```
 
-### 方式二：Docker Compose
+分别运行 [启动后端](scripts/start_backend.bat) 和 [启动前端](scripts/start_frontend.bat)，或在两个终端中执行下列命令。
 
-```bash
-cp .env.example .env   # 填入 LLM 配置
-docker compose up --build -d
-# 前端 http://localhost:8080 ，后端 http://localhost:8000
+```powershell
+Set-Location backend
+..\.venv\Scripts\python.exe -m app
+# 第二个终端从项目根目录运行
+npm --prefix frontend run dev
 ```
 
-### 启动后
+- [客服对话](http://localhost:5173/chat) 支持按 Enter 发送、Shift + Enter 换行。默认模拟模型会摘录首条匹配资料。首次运行请等待三篇示例文档完成入库。
+- [管理台](http://localhost:5173/admin) 中的任务中心显示每一步耗时和错误。支持 UTF-8 的 Markdown 或 TXT 文件，默认每篇上限 5 MiB。上传、扫描及手工问答补录共用入库流程。
+- [API 文档](http://localhost:5173/api/docs) 和 [健康检查](http://localhost:5173/api/health) 由后端提供。浏览器使用同源 `/api` 代理。如果默认 8000 端口不可用，在根目录 `.env` 修改 `APP_PORT` 并重启两个服务。Vite 也可通过 `AME_BACKEND` 指定后端地址。
+- 默认本地配置使用 `APP_DEBUG=true` 且管理密码留空，任何能访问服务的人均可进入后台。**仅限本机试用**。需要登录时请设置 `ADMIN_PASSWORD` 并重启。
 
-1. 打开前端对话页即可提问（首次启动会自动摄取 `docs/` 下的知识文档，管理后台可见任务进度）
-2. 管理后台：右上角「管理后台」→ 密码取自 `.env` 的 `ADMIN_PASSWORD`（留空为开发模式直接进入）
-3. 配置真实 LLM 后将 `LLM_MOCK=false`，重启后端重新摄取（管理台「重新摄取」按钮）以获得真实的抽取与问答质量
+## Docker Compose
 
-## 配置（.env，全部有默认值）
+先创建根目录 `.env`，然后运行 `docker compose up --build -d`。也可用 `AME_ENV_FILE` 指定替代文件。容器使用持久卷 `graphrag_data` 和只读 `docs/`，与本机直接运行的数据分开。默认仅绑定本机的 [前端 8080](http://127.0.0.1:8080/chat) 和后端 8000，后端健康后才启动前端。不要同时在相同端口启动两个实例。
 
-```ini
-# LLM（OpenAI 兼容）
-LLM_BASE_URL=https://api.deepseek.com/v1     # 或通义/智谱/Kimi/OpenAI 等
-LLM_API_KEY=sk-xxx
-LLM_CHAT_MODEL=deepseek-chat                 # 问答模型
-LLM_EXTRACT_MODEL=deepseek-chat              # 抽取/改写模型（可与问答不同）
-LLM_EMBEDDING_MODEL=text-embedding-v3        # 向量模型（维度按 provider 修改 LLM_EMBEDDING_DIM）
-LLM_MOCK=true                                # 开发/测试用 Mock
+**部署到共享环境前**请设置 `APP_DEBUG=false`、独立的强管理密码，并通过 HTTPS 同源反向代理访问，设置 `COOKIE_SECURE=true`。生产模式下管理密码为空将阻止服务启动。代理需保留浏览器的原始 Host，关闭 SSE 缓冲，示例见 [nginx.conf](frontend/nginx.conf)。跨域访问需要明确配置可信来源，默认仅同源。匿名问答对可访问该网站的人开放。对公网开放前应在网关配置调用配额、请求频率限制与访问范围。
 
-# 应用
-ADMIN_PASSWORD=                              # 管理台密码，空=不校验
-DATA_DIR=./data                              # SQLite 与上传文件目录
+## 身份、隐私和升级
 
-# 摄取 / 检索 / 反馈参数见 .env.example 注释
+- 管理员通过 `POST /api/admin/login` 登录。后续请求携带 HttpOnly 会话 Cookie，默认有效期 8 小时。退出登录或服务重启即失效。旧的密码请求头已停用。文档、任务、图谱、统计与运营接口统一校验管理员权限。
+- 聊天按浏览器 Cookie 隔离。清除 Cookie 或换设备后无法继续原会话。管理员可在对话管理中查看全部记录。不要把非公开资料加入向公众开放的知识库。
+- 新回答保留当时的片段文本、来源及检索记录。文档更新或删除后，历史会话仍可查看这些快照。上传文件还会在数据目录的 `uploads/` 下留档。处理数据删除请求时需同时考虑会话、留档和备份。
+- 旧库原本没有访客归属，升级后原会话仅管理员可见。未留存原文的旧消息保留正文，不以新内容替代历史引用。旧图谱若缺少片段证据，重新入库相关文档即可建立溯源。
+- 首次启动空库会初始化最新表结构。升级已有 SQLite 库时，系统先在数据库同目录生成带 UTC 时间戳的 `.bak`，检查副本后执行 Alembic 迁移。升级前请另行备份整个数据目录。回退时先停止服务，归档当前数据目录和 WAL 相关文件，将旧版副本恢复到干净目录的原数据库路径，再启动匹配的旧版代码。备份之后产生的数据需另行保留。
+
+## 模型及检索
+
+详细配置见 [.env.example](.env.example)。接入真实模型请填写服务地址、密钥、问答/抽取/向量模型名及向量维度，设 `LLM_MOCK=false` 并重启。切换模型或离开模拟模式后需重新入库全部文档。真实模型会收到用于处理的文档和问题，连接测试也会发出实际请求。
+
+系统设置可测试连接并更新问答模型、抽取模型、检索参数。更改保存在数据库中，优先于同名环境变量，密钥仅由环境提供。
+
+1. 解析标题和问答对，分块、向量化、抽取实体与关系。支持 ATX 标题、中文编号和独立成行的 `Q：`、`A：`。
+2. 数据库任务记录可跨重启恢复，未完成任务会重新开始。同一文档复用进行中的任务，部分失败可在任务中心只重试失败片段。相同内容的片段保留原反馈与权重。
+3. 查询改写后并行请求向量和实体。中文双字 BM25、向量与一至两跳图谱结果经 RRF 融合，可用本地规则根据标题、词项覆盖、实体和反馈权重重排。没有合适证据时明确告知用户。
+4. SSE 返回 meta、delta、references、done 或 error。最终正文以 done.content 为准。对话管理可查看原始问题、改写、片段、图谱关系、模型与耗时。
+5. 满意度按有效反馈中好评占比计算，命中率按完整回答中非低置信的占比计算，七日趋势按 UTC 汇总。反馈通过 `clamp(0.85^踩 × 1.05^赞, 0.2, 1.5)` 调节片段权重。忽略反馈会回滚计数。
+
+当前保留单进程部署。SQLite、NetworkX、NumPy、内存 BM25 索引和管理员会话需要在同一进程内保持一致。扩容到多进程前应先迁移会话、任务协调和索引存储，并做容量测试。
+
+## 测试与评测
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q backend/tests
+.\.venv\Scripts\python.exe backend/evaluate.py
+npm --prefix frontend run build
+Set-Location frontend
+npx playwright install chromium --only-shell
+npm run test:e2e
 ```
 
-> **换 embedding 模型后**：chunks 会记录 embedding_model，不匹配的旧向量自动失效，
-> 在管理台对文档点「重新摄取」即可用新模型重建。
+默认后端测试和浏览器测试都使用模拟模型及临时数据库。Playwright 自动启动 18123 和 15173 端口的测试实例。真实模型测试需配置真实服务并单独运行 `python -m pytest backend/tests -m live`。
 
-## 项目结构
-
-```
-docs/                知识文档（md）
-data/                运行时数据（gitignore）：SQLite、上传留档
-backend/app/
-  ├ core/            配置(.env)/日志/文本工具
-  ├ db/              SQLAlchemy 引擎与 9 张表模型
-  ├ llm/             OpenAI 兼容客户端 + Mock + 全部 prompt
-  ├ storage/         图内存态 / 向量内存态 / 运行时单例
-  ├ services/        chunker│extractor│merger│ingestion│retrieval│chat│feedback
-  └ api/             health│chat│documents│jobs│graph│feedback│stats│admin
-frontend/src/
-  ├ views/           ChatView + admin/{Login,Documents,Graph,Feedback,Stats}
-  ├ components/      消息/引用/反馈条/会话列表/图谱画布等
-  ├ stores/          Pinia（chat）
-  └ api/             SSE 与 REST 封装
-scripts/             Windows 启动脚本
-```
-
-## 测试
-
-```bash
-cd backend
-../.venv/Scripts/python -m pytest            # Mock 模式全量单测
-../.venv/Scripts/python -m pytest -m live    # 接真实 LLM 的端到端（需配 .env 并先摄取）
-```
-
-## 注意事项
-
-1. **必须单 worker 运行**（默认即是）：SQLite、内存图、内存向量均为单进程状态，多 worker 会数据不一致
-2. **新增知识文档建议用 ATX 标题**（`#`/`##`）；中文编号（`1.`、`2.1`）也能识别，但避免与有序列表混用
-3. **Q&A 话术**请保持 `Q：`/`A：` 行格式，系统会保证整对不切碎、直达引用
-4. SSE 已处理 nginx 缓冲（`proxy_buffering off`）与心跳，生产可直接置于反向代理后
+[离线检索评测](backend/evaluate.py) 使用 8 道知识问答和 2 道库外问题。先预热一轮，再测 5 轮，按预期短语是否出现在目标片段正文或标题路径统计首位和前三命中。耗时只包括检索，不含生成、网络和首次索引构建。用 `--root` 指向另一份带有相同知识文档及 backend/app 的项目副本即可对照。样例结果不能代表真实用户流量下的回答准确率。

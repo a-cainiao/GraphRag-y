@@ -1,20 +1,48 @@
-"""通用依赖：会话与管理员校验。"""
+"""Anonymous browser isolation and short-lived, revocable administrator sessions."""
+from hashlib import sha256
+import secrets
+from time import monotonic
 
-from fastapi import Header, HTTPException
+from fastapi import HTTPException, Request, Response
 
-from app.core.config import get_settings
 from app.db.base import get_db
+from app.db.models import Conversation
+
+ADMIN_COOKIE = "ame_admin"
+VISITOR_COOKIE = "ame_visitor"
 
 
-async def require_admin(
-    x_admin_password: str | None = Header(default=None, alias="X-Admin-Password"),
-) -> None:
-    """管理接口校验；ADMIN_PASSWORD 为空 = 开发模式放行。"""
-    expected = get_settings().admin_password
-    if not expected:
-        return
-    if x_admin_password != expected:
-        raise HTTPException(status_code=401, detail="管理密码错误")
+def digest(token: str) -> str:
+    return sha256(token.encode()).hexdigest()
 
 
-__all__ = ["get_db", "require_admin"]
+def visitor(request: Request, response: Response) -> str:
+    token = request.cookies.get(VISITOR_COOKIE)
+    if not token or len(token) != 43:
+        token = secrets.token_urlsafe(32)
+        response.set_cookie(VISITOR_COOKIE, token, max_age=365 * 86400, httponly=True,
+                            secure=request.app.state.settings.cookie_secure, samesite="lax", path="/api")
+    return digest(token)
+
+
+def owned_conversation(db, conversation_id: int, owner: str) -> Conversation:
+    conv = db.query(Conversation).filter_by(id=conversation_id, owner_hash=owner).one_or_none()
+    if conv is None:
+        raise HTTPException(404, "会话不存在")
+    return conv
+
+
+def is_admin(request: Request) -> bool:
+    state = request.app.state
+    if state.settings.app_debug and not state.settings.admin_password.strip():
+        return True
+    key = digest(request.cookies.get(ADMIN_COOKIE, ""))
+    return state.sessions.get(key, 0) > monotonic()
+
+
+def require_admin(request: Request) -> None:
+    if not is_admin(request):
+        raise HTTPException(401, "登录已过期，请重新登录")
+
+
+__all__ = ["get_db", "require_admin", "visitor", "owned_conversation"]
